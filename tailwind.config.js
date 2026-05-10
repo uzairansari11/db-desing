@@ -2,9 +2,9 @@
 module.exports = {
   darkMode: "class",
   content: [
-    "./src/app/**/*.{js,jsx}",
-    "./src/components/**/*.{js,jsx}",
-    "./src/data/**/*.{js,jsx}",
+    "./app/**/*.{js,jsx}",
+    "./components/**/*.{js,jsx}",
+    "./data/**/*.{js,jsx}",
   ],
   theme: {
     extend: {

@@ -2,10 +2,10 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["./*"]
     },
     "jsx": "preserve"
   },
-  "include": ["src/**/*"],
+  "include": ["app/**/*", "components/**/*", "data/**/*", "lib/**/*"],
   "exclude": ["node_modules", ".next"]
 }
