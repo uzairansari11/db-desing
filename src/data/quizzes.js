@@ -715,6 +715,639 @@ export const quizzes = {
   ],
 };
 
+// =========================================================
+// Extra advanced quiz questions — appended per module
+// =========================================================
+const extra = {
+  foundations: [
+    {
+      id: "q-found-6",
+      question: "For a 'page_views' table with 10k inserts/sec, what's the safest PK choice?",
+      options: [
+        "Random UUID PK",
+        "BigAutoField PK (+ UUID public_id if needed for URLs)",
+        "Composite (user_id, view_id)",
+        "Natural key (url + timestamp)",
+      ],
+      correct: 1,
+      explanation:
+        "Sequential ids keep the B-tree hot page cached. Random UUIDs scatter writes and cause page splits.",
+    },
+    {
+      id: "q-found-7",
+      question: "Which fact belongs as a UNIQUE constraint rather than a primary key?",
+      options: [
+        "Email on User",
+        "Auto-incrementing id",
+        "Composite (tenant_id, slug) on Project",
+        "ContentType id",
+      ],
+      correct: 0,
+      explanation:
+        "Email is a natural key; users may change it. Keep BigAutoField PK and UNIQUE the email.",
+    },
+    {
+      id: "q-found-8",
+      question: "When you write `name = CharField(null=True)`, what semantics do you really mean?",
+      options: [
+        "The form is optional",
+        "Two flavors of empty: '' AND NULL — usually a bug",
+        "The column is required",
+        "The column allows only NULL",
+      ],
+      correct: 1,
+      explanation:
+        "Two empty values split filter logic in two and cause subtle bugs. Use blank=True + default='' for text.",
+    },
+    {
+      id: "q-found-9",
+      question: "Which addition would protect against accidentally allowing two students with the same school_external_id from different schools to collide?",
+      options: [
+        "external_id UNIQUE globally",
+        "UniqueConstraint(['school','external_id'])",
+        "Soft delete",
+        "Drop the external_id column",
+      ],
+      correct: 1,
+      explanation:
+        "Composite uniqueness ensures uniqueness per school while allowing the same id across schools.",
+    },
+  ],
+  "er-modeling": [
+    {
+      id: "q-er-6",
+      question: "You're tempted to use GenericForeignKey for Attachment that can belong to Task or Comment. The strongest reason to push back:",
+      options: [
+        "It uses more disk space",
+        "DB-level FK integrity is lost; orphans become possible",
+        "Django can't render it in the admin",
+        "It's slower to import",
+      ],
+      correct: 1,
+      explanation: "Generic relations sacrifice referential integrity. Per-target tables are usually better.",
+    },
+    {
+      id: "q-er-7",
+      question: "The right reason to denormalize tenant_id on every business table in a multi-tenant SaaS:",
+      options: [
+        "Saves disk",
+        "Defense in depth — every query can filter by tenant_id without a join",
+        "Django requires it",
+        "Reduces RAM",
+      ],
+      correct: 1,
+      explanation:
+        "Leading composite indexes by tenant_id and middleware-enforced filtering reduce the risk of cross-tenant leaks.",
+    },
+    {
+      id: "q-er-8",
+      question: "Self-FK trees (Comment.parent → Comment) need protection from:",
+      options: [
+        "Renames",
+        "Cycles (A → B → A)",
+        "Casing differences",
+        "Time zones",
+      ],
+      correct: 1,
+      explanation:
+        "Enforce in app logic, with a depth limit, or with a materialized path (LTREE).",
+    },
+    {
+      id: "q-er-9",
+      question: "You discover both 'follow' and 'block' will exist between User and User. The cleanest model:",
+      options: [
+        "One generic 'relation' table with a 'kind' column",
+        "Two through models (Follow, Block) with distinct related_names",
+        "Add follower_ids ArrayField to each user",
+        "Store as JSON on User",
+      ],
+      correct: 1,
+      explanation:
+        "Two through models eliminate ambiguity and let each have its own constraints and indexes.",
+    },
+  ],
+  "django-fields": [
+    {
+      id: "q-fields-6",
+      question: "Best field for an internationally-formatted phone number?",
+      options: [
+        "CharField(max_length=10)",
+        "CharField(max_length=16) + canonical normalization on save",
+        "IntegerField",
+        "URLField",
+      ],
+      correct: 1,
+      explanation: "E.164 max is 15 digits + '+'. Normalize on save to dedupe formatting.",
+    },
+    {
+      id: "q-fields-7",
+      question: "When is JSONField the wrong choice for a 'preferences' column?",
+      options: [
+        "Always",
+        "When the app filters/groups by specific keys inside it",
+        "When the JSON is huge",
+        "When you don't have Postgres",
+      ],
+      correct: 1,
+      explanation:
+        "Promote frequently-queried keys to real columns; JSONField is best for opaque blobs.",
+    },
+    {
+      id: "q-fields-8",
+      question: "Best practice for storing money across multiple currencies?",
+      options: [
+        "Store amount_usd only",
+        "Store (amount, currency_code) as a pair, and snapshot FX rates on transactions",
+        "Use FloatField with currency name in the column",
+        "Use IntegerField with cents and another column for currency",
+      ],
+      correct: 1,
+      explanation:
+        "Always store (amount, currency). Snapshot the FX rate used for audits.",
+    },
+    {
+      id: "q-fields-9",
+      question: "Adding NOT NULL to an existing column on a 10M-row table is best done by:",
+      options: [
+        "Single migration with NOT NULL + default",
+        "Add nullable → backfill in batches → flip to NOT NULL",
+        "DROP and recreate the column",
+        "Use a TRIGGER",
+      ],
+      correct: 1,
+      explanation:
+        "Three-step migrations avoid table-rewrite locks and rolling-deploy failures.",
+    },
+  ],
+  relationships: [
+    {
+      id: "q-rel-6",
+      question: "A clean way to expose 'published posts by user' as user.published_posts is:",
+      options: [
+        "Generic FK",
+        "Custom Manager on Post + a property on User",
+        "ArrayField",
+        "raw() SQL",
+      ],
+      correct: 1,
+      explanation: "Encapsulate the filter in a manager; expose ergonomic access on User.",
+    },
+    {
+      id: "q-rel-7",
+      question: "Reverse-relation N+1 is solved with:",
+      options: [
+        "select_related",
+        "prefetch_related",
+        "annotate",
+        "raw() SQL",
+      ],
+      correct: 1,
+      explanation: "prefetch_related issues a batched second query for related rows.",
+    },
+    {
+      id: "q-rel-8",
+      question: "A through model is best introduced...",
+      options: [
+        "After the M2M becomes painful",
+        "From day one if the relationship has any chance of carrying extra data",
+        "Only when Django requires it",
+        "Never",
+      ],
+      correct: 1,
+      explanation: "Migrating implicit M2M to a through model under load is painful but doable.",
+    },
+    {
+      id: "q-rel-9",
+      question: "Per-target Reaction tables (PostReaction, CommentReaction) vs generic Reaction. Per-target wins when:",
+      options: [
+        "Types are stable; integrity matters",
+        "Types appear monthly",
+        "You need cross-type lookups constantly",
+        "You hate writing code",
+      ],
+      correct: 0,
+      explanation:
+        "Per-target keeps FK integrity and clean indexes; generic FK trades them for flexibility.",
+    },
+  ],
+  "on-delete": [
+    {
+      id: "q-od-6",
+      question: "GDPR right-to-erasure for a user with PROTECT'd orders is typically:",
+      options: [
+        "Delete the user row (impossible due to PROTECT)",
+        "Anonymize personal columns; keep the row; audit log the action",
+        "Cascade-delete everything",
+        "Set deleted_at on every related row",
+      ],
+      correct: 1,
+      explanation: "Severs PII while preserving financial/audit obligations.",
+    },
+    {
+      id: "q-od-7",
+      question: "Best practice for swapping CASCADE → SET_NULL on a 200M-row table:",
+      options: [
+        "Single ALTER TABLE — Postgres handles it",
+        "Drop FK; recreate with NOT VALID; VALIDATE in a separate migration",
+        "Take a downtime window",
+        "Migrate to a new table",
+      ],
+      correct: 1,
+      explanation: "NOT VALID + VALIDATE avoids long exclusive locks.",
+    },
+    {
+      id: "q-od-8",
+      question: "PROTECT vs RESTRICT — the difference is:",
+      options: [
+        "They're identical",
+        "PROTECT is enforced by Django (raises ProtectedError); RESTRICT is enforced by the DB",
+        "RESTRICT cascades; PROTECT doesn't",
+        "PROTECT works only on PostgreSQL",
+      ],
+      correct: 1,
+      explanation: "RESTRICT survives raw SQL; PROTECT only survives Django-mediated deletes.",
+    },
+    {
+      id: "q-od-9",
+      question: "When does DO_NOTHING make sense?",
+      options: [
+        "Always",
+        "Never",
+        "When you have custom DB triggers or foreign tables handling integrity",
+        "When you're new to Django",
+      ],
+      correct: 2,
+      explanation:
+        "DO_NOTHING is advanced — use only when something else (triggers, partitions, FDW) handles integrity.",
+    },
+  ],
+  normalization: [
+    {
+      id: "q-norm-6",
+      question: "EAV (entity-attribute-value) is almost always:",
+      options: [
+        "The right call",
+        "A trap that loses type-safety and breaks query planners",
+        "Required for flexibility",
+        "The Django default",
+      ],
+      correct: 1,
+      explanation:
+        "Use real columns for stable attributes; JSONField for opaque metadata; reach for EAV only if your domain truly needs unbounded schema.",
+    },
+    {
+      id: "q-norm-7",
+      question: "SCD2 (slowly-changing dimensions type 2) is appropriate when:",
+      options: [
+        "You always overwrite history",
+        "You need to report 'attributes as they were at the time of each event'",
+        "Schema is small",
+        "Storage is unlimited",
+      ],
+      correct: 1,
+      explanation:
+        "Versioned rows with valid_from / valid_to preserve historical attribute state.",
+    },
+    {
+      id: "q-norm-8",
+      question: "A reconcile job for a denormalized counter:",
+      options: [
+        "Is optional",
+        "Catches drift; should alert above a threshold",
+        "Means the schema is broken",
+        "Can be removed in production",
+      ],
+      correct: 1,
+      explanation:
+        "Drift is expected; surprise drift is a bug. Reconcile, alert above threshold.",
+    },
+    {
+      id: "q-norm-9",
+      question: "Reporting tables are typically:",
+      options: [
+        "Updated in the user request path",
+        "Precomputed via ETL / nightly jobs; read-only at request time",
+        "Stored in Redis",
+        "Generated by AI",
+      ],
+      correct: 1,
+      explanation: "Precompute the aggregate; serve reads instantly; reconcile periodically.",
+    },
+  ],
+  constraints: [
+    {
+      id: "q-c-6",
+      question: "Best way to enforce 'either email OR phone is filled' at the DB:",
+      options: [
+        "Two CheckConstraints",
+        "Single CheckConstraint with OR on negations",
+        "App-level validator only",
+        "It's not possible",
+      ],
+      correct: 1,
+      explanation: "CheckConstraint(~Q(email='') | ~Q(phone='')) rejects rows with neither.",
+    },
+    {
+      id: "q-c-7",
+      question: "Postgres exclusion constraints (e.g., no overlapping room bookings) use:",
+      options: [
+        "B-tree indexes",
+        "GIST indexes with EXCLUDE USING",
+        "Soft delete",
+        "Foreign keys",
+      ],
+      correct: 1,
+      explanation: "EXCLUDE USING GIST evaluates range overlap per resource.",
+    },
+    {
+      id: "q-c-8",
+      question: "Adding CheckConstraint(price >= 0) to a populated table with potential violators is safest as:",
+      options: [
+        "Single migration",
+        "Find violators → fix → ADD NOT VALID → VALIDATE in a separate migration",
+        "DROP and recreate the table",
+        "Disable then re-enable later",
+      ],
+      correct: 1,
+      explanation: "NOT VALID + VALIDATE avoids long exclusive locks on large tables.",
+    },
+    {
+      id: "q-c-9",
+      question: "Deferrable constraints let you:",
+      options: [
+        "Skip integrity checks",
+        "Postpone the check until COMMIT — useful for in-transaction multi-row swaps",
+        "Disable the constraint",
+        "Speed up writes",
+      ],
+      correct: 1,
+      explanation: "DEFERRABLE INITIALLY DEFERRED checks at COMMIT; great for swap operations.",
+    },
+  ],
+  indexing: [
+    {
+      id: "q-i-6",
+      question: "Index-only scans require:",
+      options: [
+        "A B-tree index",
+        "Every column in the SELECT to be present in the index (key + INCLUDE)",
+        "PostgreSQL 15+",
+        "An ORM",
+      ],
+      correct: 1,
+      explanation:
+        "Postgres reads from leaf nodes only if it has all selected columns there; INCLUDE adds non-key columns.",
+    },
+    {
+      id: "q-i-7",
+      question: "BRIN indexes are great for:",
+      options: [
+        "Small lookup tables",
+        "Append-only time-series data correlated with insertion order",
+        "Random-access partial-string search",
+        "JSON queries",
+      ],
+      correct: 1,
+      explanation: "BRIN stores one range per block group — tiny on disk, ideal for ordered data.",
+    },
+    {
+      id: "q-i-8",
+      question: "An index isn't used in production though it exists. The first thing to check is:",
+      options: [
+        "Restart Postgres",
+        "EXPLAIN ANALYZE the actual query; check for casts, function calls, or stale stats",
+        "Drop the index",
+        "Increase RAM",
+      ],
+      correct: 1,
+      explanation:
+        "Function calls (LOWER), type casts, and stale statistics commonly prevent index use.",
+    },
+    {
+      id: "q-i-9",
+      question: "For LIKE '%foo%' lookups, the right index is:",
+      options: [
+        "B-tree",
+        "GIN with pg_trgm (trigram)",
+        "Hash",
+        "None — must Seq Scan",
+      ],
+      correct: 1,
+      explanation: "GIN + trigrams turns substring search from O(N) to near O(log N).",
+    },
+  ],
+  "query-performance": [
+    {
+      id: "q-qp-6",
+      question: "`if qs.count() > 0` is usually a code smell because:",
+      options: [
+        ".count() returns wrong values",
+        ".exists() short-circuits at the first match",
+        "QuerySets don't have .count()",
+        "Django requires .exists()",
+      ],
+      correct: 1,
+      explanation: ".exists() compiles to SELECT 1 ... LIMIT 1 and returns immediately.",
+    },
+    {
+      id: "q-qp-7",
+      question: "Bulk UPDATE of 5M rows is safest done by:",
+      options: [
+        "Single UPDATE statement",
+        "PK-range batches with commits between and a sleep",
+        "OFFSET pagination",
+        "Subquery in WHERE",
+      ],
+      correct: 1,
+      explanation: "Long transactions hold locks, increase replication lag, and bloat vacuum.",
+    },
+    {
+      id: "q-qp-8",
+      question: "Top-N rows per group in SQL is best computed with:",
+      options: [
+        "GROUP BY",
+        "Window function: ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)",
+        "JOIN on self",
+        "Subquery in SELECT",
+      ],
+      correct: 1,
+      explanation: "Window functions are designed for ranking within groups.",
+    },
+    {
+      id: "q-qp-9",
+      question: "Cursor pagination over (priority, created_at, id) requires:",
+      options: [
+        "OFFSET",
+        "Tuple comparison and an index in the same direction",
+        "Stored procedure",
+        "Redis",
+      ],
+      correct: 1,
+      explanation:
+        "Comparison expands to (a<x) OR (a=x AND b<y) OR (a=x AND b=y AND c<z), supported by a composite index.",
+    },
+  ],
+  transactions: [
+    {
+      id: "q-tx-6",
+      question: "Nested transaction.atomic() blocks create:",
+      options: [
+        "An error",
+        "A savepoint inside the outer transaction",
+        "A new connection",
+        "A read replica",
+      ],
+      correct: 1,
+      explanation: "Savepoints let inner failures roll back partially without aborting the outer transaction.",
+    },
+    {
+      id: "q-tx-7",
+      question: "Deadlock recovery in app code typically uses:",
+      options: [
+        "A retry with exponential backoff after catching OperationalError",
+        "Wait forever",
+        "Restart the server",
+        "Disable transactions",
+      ],
+      correct: 0,
+      explanation: "Postgres aborts one transaction on deadlock; retry with backoff and consistent lock ordering.",
+    },
+    {
+      id: "q-tx-8",
+      question: "Outbox pattern guarantees:",
+      options: [
+        "Faster writes",
+        "Exactly-once event publication relative to a DB transaction",
+        "Lower memory",
+        "Stronger isolation",
+      ],
+      correct: 1,
+      explanation: "Store the event in the same transaction; a worker drains it durably even if brokers are down.",
+    },
+    {
+      id: "q-tx-9",
+      question: "SERIALIZABLE in Postgres is appropriate when:",
+      options: [
+        "Always — it's the safest",
+        "Transactions enforce invariants across multiple rows and aggregates that READ COMMITTED could miss",
+        "Reads are read-only",
+        "You're using SQLite",
+      ],
+      correct: 1,
+      explanation:
+        "READ COMMITTED + atomic UPDATEs handles most invariants; SERIALIZABLE shines for aggregate-spanning rules.",
+    },
+  ],
+  "production-design": [
+    {
+      id: "q-pd-6",
+      question: "Postgres ADD COLUMN with a DEFAULT value (PG 11+) is:",
+      options: [
+        "A full table rewrite",
+        "Metadata-only — instant",
+        "Only safe with DOWNTIME",
+        "Forbidden",
+      ],
+      correct: 1,
+      explanation:
+        "Since PG 11, non-volatile defaults are stored as metadata and applied on read; no rewrite.",
+    },
+    {
+      id: "q-pd-7",
+      question: "Online add of a FK on a 100M-row table:",
+      options: [
+        "Single ALTER TABLE",
+        "ADD CONSTRAINT ... NOT VALID then VALIDATE CONSTRAINT in a separate migration",
+        "DROP and re-create the table",
+        "Use SET CONSTRAINTS DEFERRED",
+      ],
+      correct: 1,
+      explanation: "NOT VALID is instant; VALIDATE scans without exclusive locks.",
+    },
+    {
+      id: "q-pd-8",
+      question: "Soft-delete-aware UNIQUE on (team, slug) is implemented as:",
+      options: [
+        "UNIQUE(team, slug)",
+        "UNIQUE(team, slug) with condition deleted_at IS NULL (partial unique)",
+        "Soft delete blocks UNIQUE altogether",
+        "UNIQUE(team, slug, deleted_at)",
+      ],
+      correct: 1,
+      explanation: "Partial unique enforces uniqueness only on active rows.",
+    },
+    {
+      id: "q-pd-9",
+      question: "Row-Level Security (Postgres) in multi-tenant SaaS provides:",
+      options: [
+        "Faster reads",
+        "DB-enforced tenant isolation — defense in depth even when app code forgets a filter",
+        "Encryption",
+        "Backup integrity",
+      ],
+      correct: 1,
+      explanation: "RLS policies filter rows at the DB based on session settings.",
+    },
+  ],
+  "advanced-topics": [
+    {
+      id: "q-adv-6",
+      question: "Event sourcing makes current state:",
+      options: [
+        "Stored as the latest row",
+        "Derived from immutable events, optionally with snapshots",
+        "Always cached in Redis",
+        "Computed once a day",
+      ],
+      correct: 1,
+      explanation: "Replay events to compute state; snapshot periodically for performance.",
+    },
+    {
+      id: "q-adv-7",
+      question: "Postgres FOR UPDATE SKIP LOCKED enables:",
+      options: [
+        "Higher write throughput",
+        "Safe multi-worker dequeue from a job queue table",
+        "Disabling FK checks",
+        "Disabling indexes",
+      ],
+      correct: 1,
+      explanation: "Each worker grabs unlocked rows; the broker is the DB itself.",
+    },
+    {
+      id: "q-adv-8",
+      question: "A saga handles failures across multiple steps via:",
+      options: [
+        "Bigger transactions",
+        "Compensating actions per step",
+        "Optimistic locking",
+        "Stronger isolation",
+      ],
+      correct: 1,
+      explanation:
+        "If step 2 of 3 fails, run a compensation that undoes the effect of step 1.",
+    },
+    {
+      id: "q-adv-9",
+      question: "Idempotency keys store the response so that:",
+      options: [
+        "Replays return the same answer the first call did",
+        "Storage is reduced",
+        "Constraints are enforced",
+        "Auth tokens rotate",
+      ],
+      correct: 0,
+      explanation: "Without storing the response, replays would re-execute or return undefined.",
+    },
+  ],
+};
+
+for (const slug of Object.keys(extra)) {
+  if (quizzes[slug]) {
+    quizzes[slug] = [...quizzes[slug], ...extra[slug]];
+  }
+}
+
 export function quizFor(slug) {
   return quizzes[slug] || [];
 }

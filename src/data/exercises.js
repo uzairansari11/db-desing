@@ -1002,6 +1002,1448 @@ CREATE TABLE event_default PARTITION OF event DEFAULT;`,
     explanation: "Duplicate deliveries are rejected at the DB; processing is exactly-once.",
     productionImprovement: "Process in background; mark processed_at to detect stuck events.",
   },
+
+  // =========================================================
+  // ADDITIONAL DEPTH — extra exercises per module (deep dive)
+  // =========================================================
+
+  // ---- Foundations (extra) ----
+  {
+    id: "ex-foundations-6",
+    moduleSlug: "foundations",
+    difficulty: "Beginner",
+    title: "Identify update anomalies in a flat CSV-shaped table",
+    problem:
+      "A flat table holds `student_name, course_name, teacher_name, teacher_email, grade`. List three concrete update anomalies this shape causes.",
+    hints: [
+      "Think 'who is the source of truth for each fact?'",
+      "What happens when a teacher's email changes?",
+      "Can the same teacher exist with two different spellings?",
+    ],
+    solution:
+      "1) Updating a teacher's email requires editing every row containing them. 2) Two rows with slightly different teacher_name spellings ('John D.' vs 'John Doe') silently become different teachers. 3) Removing the last student of a teacher loses the teacher entirely.",
+    explanation:
+      "Each fact must live in one place. Splitting into Student/Course/Teacher and using FKs in Enrollment eliminates all three anomalies.",
+    productionImprovement:
+      "When migrating CSV-shaped data, canonicalize whitespace/case before deduping or you'll create phantom entities.",
+  },
+  {
+    id: "ex-foundations-7",
+    moduleSlug: "foundations",
+    difficulty: "Beginner",
+    title: "BigAutoField vs UUID PK for a write-heavy table",
+    problem:
+      "You're building a 'page_views' table with 10k inserts/second. PK choice: BigAutoField or UUIDField? Justify.",
+    hints: [
+      "Sequential ID inserts keep the B-tree's hot page in cache.",
+      "Random UUIDs scatter inserts; page splits multiply.",
+      "If external exposure is the only need, use UUID public_id alongside int PK.",
+    ],
+    solution:
+      "Prefer BigAutoField. Sequential IDs append to the right of the B-tree (hot page stays cached). Random UUIDs scatter writes across the index, causing page splits and write amplification. Keep BigAutoField PK; add a UUID public_id column for URLs.",
+    explanation:
+      "PK choice is a write-performance decision. UUIDv7 (time-ordered) narrows the gap but storage cost remains.",
+    productionImprovement:
+      "If you must use UUIDs at scale, prefer UUIDv7 and store as native UUID type to recover most of the locality.",
+  },
+  {
+    id: "ex-foundations-8",
+    moduleSlug: "foundations",
+    difficulty: "Intermediate",
+    title: "Defensive Student model that survives messy real-world input",
+    problem:
+      "Onboarding pulls student data from 5 different schools (mixed case emails, trailing spaces, duplicate IDs across schools). Design a Student model that defends against this.",
+    hints: [
+      "Normalize email on save (lowercase, trim).",
+      "Composite uniqueness (school + external_id).",
+      "Constrain on the DB, not just the form.",
+    ],
+    solution: `class Student(models.Model):
+    school        = models.ForeignKey('School', on_delete=models.PROTECT, related_name='students')
+    external_id   = models.CharField(max_length=40)
+    email         = models.EmailField()
+    first_name    = models.CharField(max_length=80)
+    last_name     = models.CharField(max_length=80)
+    created_at    = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        self.email = (self.email or '').strip().lower()
+        self.first_name = self.first_name.strip()
+        self.last_name = self.last_name.strip()
+        return super().save(*args, **kwargs)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['school','external_id'], name='uniq_student_per_school'),
+            models.UniqueConstraint(fields=['school','email'],       name='uniq_student_email_per_school'),
+        ]
+        indexes = [models.Index(fields=['email'])]`,
+    explanation:
+      "Per-school composite uniqueness handles 'duplicate IDs across schools'. Lowercasing email at save normalizes representation. DB constraints catch bypassed save() (raw SQL, bulk_create).",
+    productionImprovement:
+      "Run a one-time canonicalization script before enabling the constraint in a follow-up migration.",
+  },
+  {
+    id: "ex-foundations-9",
+    moduleSlug: "foundations",
+    difficulty: "Intermediate",
+    title: "Defend 'BigAutoField PK + UUID public_id' in code review",
+    problem:
+      "A teammate proposes UUID as the primary key everywhere. Write the 3 strongest counterarguments and the cases where they're right.",
+    hints: [
+      "Join cost and index size.",
+      "Write-time B-tree locality.",
+      "External enumeration risk.",
+    ],
+    solution:
+      "Counterarguments: (1) UUID PK costs ~2x the index size, slowing FK-heavy joins; (2) random UUIDs destroy B-tree write locality; (3) UUIDs are useless in logs/debugging vs sequential ids. UUID-as-PK is right for distributed writers, offline mobile clients that pre-generate IDs, and database merges. Compromise: BigAutoField PK + UUID public_id for URLs.",
+    explanation:
+      "The 'right' answer depends on workload. Pick the cheapest option that satisfies constraints.",
+    productionImprovement:
+      "When you must use UUID PKs, use UUIDv7 (time-ordered) to recover most of the locality benefit.",
+  },
+  {
+    id: "ex-foundations-10",
+    moduleSlug: "foundations",
+    difficulty: "Intermediate",
+    title: "Spot every missing baseline column",
+    problem:
+      "Given `class Post(models.Model): title = CharField(max_length=200); body = TextField()` — list every baseline column you'd add before merging.",
+    hints: [
+      "Audit fields.",
+      "Soft delete (if applicable).",
+      "Public-facing id.",
+      "Author / ownership.",
+    ],
+    solution:
+      "Add: author FK with on_delete decision, created_at, updated_at, deleted_at, public_id (UUID for URLs), slug, status (TextChoices + CheckConstraint), published_at (nullable). Plus an index on (status, -published_at).",
+    explanation:
+      "A 'minimal model' usually means undocumented columns the team adds later under pressure. Bake in the baseline early.",
+    productionImprovement:
+      "Make TimeStampedModel an abstract base; every new model inherits it. No more drift.",
+  },
+
+  // ---- ER Modeling (extra) ----
+  {
+    id: "ex-er-6",
+    moduleSlug: "er-modeling",
+    difficulty: "Intermediate",
+    title: "Disambiguate ownership vs association",
+    problem:
+      "Document belongs to Project. Project belongs to Team. Should Document also FK Team? Defend either side.",
+    hints: [
+      "Denormalization vs join cost.",
+      "Cross-team document moves.",
+      "Multi-tenant isolation.",
+    ],
+    solution:
+      "Default: no. Document → Project → Team is the natural chain. Exception: in multi-tenant SaaS, denormalize tenant_id onto every business table so every query filters by tenant_id without a join — defense in depth against accidentally cross-tenant queries.",
+    explanation:
+      "For arbitrary parents, keep the chain. For tenant_id, the safety win outweighs drift risk.",
+    productionImprovement:
+      "When you denormalize tenant_id, add a test that detects drift between Document.tenant and Document.project.team.",
+  },
+  {
+    id: "ex-er-7",
+    moduleSlug: "er-modeling",
+    difficulty: "Intermediate",
+    title: "Model an event with multiple ticket types — prevent overselling",
+    problem:
+      "An Event has multiple TicketTypes (VIP $200, General $50). Buyers purchase Tickets at a specific TicketType. Prevent overselling at the DB level.",
+    hints: [
+      "TicketType is owned by Event.",
+      "Add quota + sold_count on TicketType.",
+      "CheckConstraint sold_count <= quota.",
+    ],
+    solution: `class Event(models.Model):
+    name = models.CharField(max_length=200)
+    starts_at = models.DateTimeField()
+
+class TicketType(models.Model):
+    event       = models.ForeignKey(Event, on_delete=models.CASCADE, related_name='ticket_types')
+    name        = models.CharField(max_length=80)
+    price       = models.DecimalField(max_digits=10, decimal_places=2)
+    quota       = models.PositiveIntegerField()
+    sold_count  = models.PositiveIntegerField(default=0)
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['event','name'], name='uniq_ticket_type_per_event'),
+            models.CheckConstraint(check=models.Q(sold_count__lte=models.F('quota')), name='not_oversold'),
+        ]
+
+class Ticket(models.Model):
+    ticket_type = models.ForeignKey(TicketType, on_delete=models.PROTECT, related_name='tickets')
+    buyer       = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    issued_at   = models.DateTimeField(auto_now_add=True)`,
+    explanation:
+      "CheckConstraint guards the invariant. Increment sold_count via a conditional UPDATE inside a transaction.",
+    productionImprovement:
+      "Reconcile sold_count vs COUNT(tickets) nightly to detect drift.",
+  },
+  {
+    id: "ex-er-8",
+    moduleSlug: "er-modeling",
+    difficulty: "Advanced",
+    title: "Address book vs order shipping snapshot",
+    problem:
+      "Customers have multiple Addresses; Orders have one shipping address. Option A: Order FK Address. Option B: Order stores address_snapshot JSON. Which, when?",
+    hints: [
+      "What if the customer edits the address after placing the order?",
+      "Reference current truth vs snapshot historical truth.",
+    ],
+    solution:
+      "Use BOTH. Keep Address FK'd to Customer for the editable address book. On Order, store BOTH shipping_address FK AND shipping_address_snapshot JSON. The snapshot is authoritative for shipping; the FK helps 'reorder to same address'.",
+    explanation:
+      "Reference current truth via FK; snapshot historical truth on the transactional row.",
+    productionImprovement:
+      "Index Address(customer, -updated_at) for the 'most recently used' picker in checkout.",
+  },
+  {
+    id: "ex-er-9",
+    moduleSlug: "er-modeling",
+    difficulty: "Advanced",
+    title: "When polymorphic ownership goes wrong",
+    problem:
+      "You're tempted to use GenericForeignKey to let Attachment belong to Tasks, Comments, or Wikis. List 3 failure modes; propose an alternative.",
+    hints: [
+      "FK integrity is lost.",
+      "Planner can't push down predicates.",
+      "Migrations across parent types are painful.",
+    ],
+    solution:
+      "Failure modes: (1) no DB-level integrity — deleted parents leave orphan attachments; (2) planner can't push predicates across content types; (3) 'attachment moves to a new parent type' is painful. Alternative: per-parent tables (TaskAttachment, CommentAttachment, WikiAttachment).",
+    explanation:
+      "Generic relations are great for cross-cutting metadata (tagging, activity logs), bad for primary ownership.",
+    productionImprovement:
+      "If polymorphism is unavoidable, index (content_type, object_id) and run a daily orphan-finder job.",
+  },
+  {
+    id: "ex-er-10",
+    moduleSlug: "er-modeling",
+    difficulty: "Advanced",
+    title: "Two M2M relationships between the same pair",
+    problem:
+      "Users can both 'follow' and 'block' other Users. Model both without ambiguity.",
+    hints: [
+      "Two through models: Follow and Block.",
+      "Distinct related_names.",
+      "Indexes for reverse lookups.",
+    ],
+    solution: `class Follow(models.Model):
+    follower = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='following_set')
+    followee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='follower_set')
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['follower','followee'], name='uniq_follow'),
+            models.CheckConstraint(check=~models.Q(follower=models.F('followee')), name='no_self_follow'),
+        ]
+        indexes = [
+            models.Index(fields=['followee','-created_at']),
+            models.Index(fields=['follower','-created_at']),
+        ]
+
+class Block(models.Model):
+    blocker = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='blocking_set')
+    blocked = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='blocked_by_set')
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['blocker','blocked'], name='uniq_block'),
+            models.CheckConstraint(check=~models.Q(blocker=models.F('blocked')), name='no_self_block'),
+        ]`,
+    explanation:
+      "Two through models with distinct related_names eliminate ambiguity. CheckConstraints prevent self-follow/block.",
+    productionImprovement:
+      "Add a partial index for fast 'recent followers' (created_at > NOW() - INTERVAL '30 days').",
+  },
+
+  // ---- Django Fields (extra) ----
+  {
+    id: "ex-fields-6",
+    moduleSlug: "django-fields",
+    difficulty: "Beginner",
+    title: "Field for an international phone number",
+    problem: "Pick the field type and length for an E.164-compliant phone column.",
+    hints: [
+      "E.164: max 15 digits plus '+'.",
+      "Validation at form vs DB.",
+      "Index for lookups by phone.",
+    ],
+    solution: `phone = models.CharField(max_length=16, blank=True, default='')
+# Validator at form: RegexValidator(r'^\\+?[1-9]\\d{1,14}$').
+# If lookups are common: unique=True or models.Index(fields=['phone']).`,
+    explanation:
+      "CharField(16) covers '+' + 15 digits. Empty string by convention; validators at the form layer.",
+    productionImprovement:
+      "Strip whitespace/dashes at save() so '+1 (555) 123-4567' and '+15551234567' don't both exist as distinct numbers.",
+  },
+  {
+    id: "ex-fields-7",
+    moduleSlug: "django-fields",
+    difficulty: "Intermediate",
+    title: "JSONField — when, and when not",
+    problem:
+      "A teammate wants 'preferences' as JSONField on User. Defend or push back.",
+    hints: [
+      "What queries hit those keys?",
+      "Schema evolution.",
+      "Indexing JSON keys is costly.",
+    ],
+    solution:
+      "Push back IF preferences contain keys you'll filter/group by — model those as columns. Accept IF preferences are opaque blobs the app never queries inside. Compromise: hot keys as columns, the rest as JSONField.",
+    explanation:
+      "JSONField is great for flexibility, bad for indexing and integrity. Decide based on access pattern.",
+    productionImprovement:
+      "If you do query JSON keys, add a GIN index with jsonb_path_ops. Better yet: promote hot keys to real columns over time.",
+  },
+  {
+    id: "ex-fields-8",
+    moduleSlug: "django-fields",
+    difficulty: "Intermediate",
+    title: "Date vs DateTime — pick the right type for each",
+    problem:
+      "Choose the right field for: (a) birthday, (b) paid_at, (c) shift_starts_at, (d) day_summary.",
+    hints: [
+      "Does time-of-day matter?",
+      "Does timezone matter?",
+      "Does the natural unit equal a day?",
+    ],
+    solution:
+      "(a) DateField (timezones irrelevant for a birthday); (b) DateTimeField + USE_TZ=True (an instant); (c) DateTimeField (specific moment); (d) DateField (natural unit is a calendar day).",
+    explanation:
+      "Pick the precision that matches the business concept, not the most precise.",
+    productionImprovement:
+      "USE_TZ=True with TIME_ZONE='UTC'. Display in the user's local TZ; never store local times.",
+  },
+  {
+    id: "ex-fields-9",
+    moduleSlug: "django-fields",
+    difficulty: "Advanced",
+    title: "Migrate FloatField money to DecimalField (5M rows, rounding policy)",
+    problem:
+      "Order.total is FloatField on a 5M-row table. Migrate to DecimalField(14,2) without losing precision.",
+    hints: [
+      "Expand → backfill → contract.",
+      "Decide a rounding rule.",
+      "Reconcile sums before & after.",
+    ],
+    solution:
+      "1) Add total_dec = DecimalField(14,2, null=True). 2) Backfill in batches: ROUND(total::numeric, 2). 3) Compare SUM(total) vs SUM(total_dec) within tolerance. 4) App writes both columns (dual-write). 5) Switch reads to total_dec. 6) Drop total. 7) Rename total_dec → total.",
+    explanation:
+      "Money migrations require a documented rounding policy and a reconciliation check.",
+    productionImprovement:
+      "Use banker's rounding (ROUND_HALF_EVEN) as the accounting default; document the choice in CHANGELOG.",
+  },
+  {
+    id: "ex-fields-10",
+    moduleSlug: "django-fields",
+    difficulty: "Advanced",
+    title: "Multi-currency price with FX snapshots",
+    problem:
+      "Products are sold in multiple currencies. Design for FX conversion and reporting.",
+    hints: [
+      "Money is (amount, currency).",
+      "Single 'price_usd' breaks for non-USD sellers.",
+      "FX rates change; snapshots matter.",
+    ],
+    solution: `class Product(models.Model):
+    list_price_amount   = models.DecimalField(max_digits=14, decimal_places=2)
+    list_price_currency = models.CharField(max_length=3)
+    class Meta:
+        constraints = [models.CheckConstraint(check=models.Q(list_price_amount__gte=0), name='list_price_nonneg')]
+
+class OrderItem(models.Model):
+    order   = models.ForeignKey('Order', on_delete=models.CASCADE)
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    unit_price_amount   = models.DecimalField(max_digits=14, decimal_places=2)
+    unit_price_currency = models.CharField(max_length=3)
+    fx_rate_to_order    = models.DecimalField(max_digits=18, decimal_places=8)
+    unit_price_order_currency = models.DecimalField(max_digits=14, decimal_places=2)`,
+    explanation:
+      "Always store (amount, currency) as a pair. Snapshot the FX rate so reports can be audited.",
+    productionImprovement:
+      "Maintain ExchangeRate(currency_from, currency_to, day, rate); never query a live API at report time.",
+  },
+
+  // ---- Relationships (extra) ----
+  {
+    id: "ex-rel-6",
+    moduleSlug: "relationships",
+    difficulty: "Intermediate",
+    title: "Five hot reverse queries on a User-centric graph",
+    problem:
+      "User has orders, comments, reviews, sessions, posts. List the 5 hot reverse queries and the indexes that support each.",
+    hints: [
+      "Each reverse query needs an index on FK + sort column.",
+      "related_name affects ergonomics, not performance.",
+    ],
+    solution:
+      "(1) user.orders.order_by('-placed_at')[:N] → Index(['customer','-placed_at']). (2) user.comments.filter(post=...) → Index(['author','post']) or with -created_at. (3) user.reviews.order_by('-rating') → Index(['author','-rating']). (4) user.sessions.filter(active=True) → partial index. (5) user.posts.filter(status='published') → Index(['author','status','-published_at']) or partial.",
+    explanation:
+      "Every reverse-traversal pattern is a query you must support with an index. List them up front.",
+    productionImprovement:
+      "Name related_names so reverse traversal reads naturally: user.orders, user.published_posts.",
+  },
+  {
+    id: "ex-rel-7",
+    moduleSlug: "relationships",
+    difficulty: "Intermediate",
+    title: "'last_message' shortcut on Conversation",
+    problem:
+      "Conversation has many Messages. Hot query: list conversations ordered by last message. Avoid N+1.",
+    hints: [
+      "Subquery + OuterRef.",
+      "Or denormalize 'last_message_at' on Conversation.",
+      "Compare read amplification vs write amplification.",
+    ],
+    solution: `# Option A — Subquery
+latest = Message.objects.filter(conversation=OuterRef('pk')).order_by('-created_at')
+qs = Conversation.objects.annotate(
+    last_at=Subquery(latest.values('created_at')[:1]),
+    last_body=Subquery(latest.values('body')[:1]),
+).order_by(F('last_at').desc(nulls_last=True))
+
+# Option B — Denormalize for very hot pages
+class Conversation(models.Model):
+    last_message_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_message_body_snippet = models.CharField(max_length=140, blank=True)`,
+    explanation:
+      "Subqueries are fine to a few thousand rows; denormalize for 100k+ active conversations.",
+    productionImprovement:
+      "If denormalized, reconcile nightly: MAX(message.created_at) per conversation_id.",
+  },
+  {
+    id: "ex-rel-8",
+    moduleSlug: "relationships",
+    difficulty: "Advanced",
+    title: "Migrate implicit M2M to through model (50M join rows)",
+    problem:
+      "Post.tags = ManyToManyField(Tag) has 50M join rows. Add 'added_by' and 'added_at' without moving data.",
+    hints: [
+      "Map a Django model to the EXISTING implicit join table via db_table.",
+      "Add new columns nullable; dual-write; tighten later.",
+    ],
+    solution:
+      "Define PostTag with class Meta: db_table = 'app_post_tags'. Add through=PostTag on the M2M — Django won't recreate the table. Add nullable columns; dual-write from app; backfill (added_at=post.created_at; added_by=author); tighten NOT NULLs.",
+    explanation:
+      "Reusing the implicit join table by setting db_table avoids moving 50M rows.",
+    productionImprovement:
+      "Take a backup snapshot before the migration; have a rollback that drops the new columns.",
+  },
+  {
+    id: "ex-rel-9",
+    moduleSlug: "relationships",
+    difficulty: "Advanced",
+    title: "Prevent cycles in a self-FK parent",
+    problem:
+      "Comment.parent → Comment (self FK) allows trees, but A→B→A would be a cycle. Prevent it.",
+    hints: [
+      "App-level walk-up.",
+      "DB trigger walking the chain.",
+      "Materialized path with LTREE (Postgres).",
+    ],
+    solution:
+      "(a) On save, walk up the parent chain in Python; reject if you reach self. (b) Track 'depth' int; reject if > N. (c) Postgres LTREE 'path' column; require new path STARTS WITH parent path — fast cycle prevention.",
+    explanation:
+      "Trees don't fit relational DBs naturally. Pick one strategy and enforce it everywhere.",
+    productionImprovement:
+      "For most blog/comment systems, a max depth of 5 is enough. Anything deeper needs LTREE.",
+  },
+  {
+    id: "ex-rel-10",
+    moduleSlug: "relationships",
+    difficulty: "Advanced",
+    title: "Reaction feature — polymorphic vs per-target",
+    problem:
+      "Users react with emojis to Posts, Comments, and Photos. Pick: (A) polymorphic Reaction, (B) per-target tables, (C) separate Reaction table per target.",
+    hints: [
+      "How often do you query reactions across types?",
+      "FK integrity.",
+      "Future-proofing for new types.",
+    ],
+    solution:
+      "Per-target reaction tables (PostReaction, CommentReaction, PhotoReaction) when types are stable. Each has UNIQUE(target, user), clean FK CASCADE, and tight indexes. Use generic only if new target types appear monthly AND you can accept integrity loss.",
+    explanation:
+      "Polymorphism is appealing but costs DB integrity. Pay that cost only when polymorphism is your primary design axis.",
+    productionImprovement:
+      "Add a 'top reactions' materialized view per target if reactions reads dominate writes.",
+  },
+
+  // ---- on_delete (extra) ----
+  {
+    id: "ex-ondel-6",
+    moduleSlug: "on-delete",
+    difficulty: "Intermediate",
+    title: "Product references in OrderItem — defend your on_delete",
+    problem:
+      "OrderItem.product references Product. Pick on_delete; explain production consequences.",
+    hints: [
+      "Historical orders mustn't change.",
+      "Hard-deleting a product breaks reports.",
+      "Soft-archive instead.",
+    ],
+    solution:
+      "PROTECT. Never hard-delete a product — set status='archived'. PROTECT catches bad attempts in CI/tests. OrderItem.unit_price_snapshot preserves the price; the FK is still useful for display joins.",
+    explanation:
+      "Products are referenced by financial history. Hard-delete = data corruption.",
+    productionImprovement:
+      "Lint Product.objects.delete() out of the codebase; document the soft-archive flow in the product runbook.",
+  },
+  {
+    id: "ex-ondel-7",
+    moduleSlug: "on-delete",
+    difficulty: "Advanced",
+    title: "GDPR right-to-erasure across mixed on_delete strategies",
+    problem:
+      "A user requests deletion. They have Orders (PROTECT), Comments (SET_NULL), Reviews (SET_NULL), Sessions (CASCADE). Implement the erasure.",
+    hints: [
+      "Anonymize where you cannot delete.",
+      "Cascade what's truly owned.",
+      "Audit log the action.",
+    ],
+    solution:
+      "transaction.atomic(): (1) NULL out personal columns on User (placeholder email, clear name, is_active=False). (2) Comments/Reviews already SET_NULL on author. (3) Sessions cascade. (4) Write AuditLog. (5) Notify via on_commit. Keep the User row (PROTECT'd by Orders) but stripped of PII.",
+    explanation:
+      "Right-to-erasure rarely means literal row deletion; it means severing identifying data while preserving financial / audit obligations.",
+    productionImprovement:
+      "Centralize in erase_user(user, reason) so it's testable and auditable.",
+  },
+  {
+    id: "ex-ondel-8",
+    moduleSlug: "on-delete",
+    difficulty: "Advanced",
+    title: "Diagnose 'cannot delete' caused by deep PROTECT chains",
+    problem:
+      "Tests fail with ProtectedError when deleting a test Customer. Map the chain that blocks the delete.",
+    hints: [
+      "Walk every reverse FK with PROTECT.",
+      "Test fixtures often create dependent rows you forgot.",
+      "Use factories that clean up.",
+    ],
+    solution:
+      "Use Customer._meta.get_fields() to enumerate reverse FKs. Common chain: Customer → Order (PROTECT) → Payment (PROTECT). Either delete in reverse order in test cleanup, soft-delete instead, or use CASCADE on truly-owned children.",
+    explanation:
+      "ProtectedError is your safety net working correctly. Treat it as a design signal.",
+    productionImprovement:
+      "Add a safe_delete service that knows cascade order, plus a tests-only hard-delete utility.",
+  },
+  {
+    id: "ex-ondel-9",
+    moduleSlug: "on-delete",
+    difficulty: "Advanced",
+    title: "Swap CASCADE → SET_NULL on 200M-row child table without downtime",
+    problem:
+      "Article.author is FK(User, CASCADE). Change to SET_NULL.",
+    hints: [
+      "Postgres ALTER TABLE on 200M rows is dangerous.",
+      "NOT VALID + VALIDATE pattern.",
+      "Stage column-NULL allowance first.",
+    ],
+    solution:
+      "1) Make author nullable in Django (null=True) — Postgres ALLOW NULL doesn't rewrite rows. 2) Drop the FK constraint and recreate with ON DELETE SET NULL using ALTER TABLE ... ADD CONSTRAINT ... NOT VALID. 3) Run VALIDATE CONSTRAINT in a separate transaction — no full scan, no long lock.",
+    explanation:
+      "NOT VALID + VALIDATE is the standard pattern for FK changes on large tables.",
+    productionImprovement:
+      "Run DDL during low-traffic windows; prepare a rollback that swaps the constraint back.",
+  },
+  {
+    id: "ex-ondel-10",
+    moduleSlug: "on-delete",
+    difficulty: "Advanced",
+    title: "Archive vs destroy semantics with a single on_delete",
+    problem:
+      "A Workspace can be 'archived' (preserve, hide) or 'destroyed' (remove). on_delete has one value. How do you express both?",
+    hints: [
+      "PROTECT + soft-delete archive.",
+      "Hard-delete via a service that handles deps.",
+    ],
+    solution:
+      "Use PROTECT. Build two services: archive_workspace(ws) sets ws.archived_at and updates child managers to hide. destroy_workspace(ws) walks deps in order (artifacts → audit → ws), often after an archive window.",
+    explanation:
+      "on_delete is a single answer; richer business semantics belong in services.",
+    productionImprovement:
+      "destroy_workspace requires a recent archive AND a confirmation token; logs the full plan to AuditLog before executing.",
+  },
+
+  // ---- Normalization (extra) ----
+  {
+    id: "ex-norm-6",
+    moduleSlug: "normalization",
+    difficulty: "Intermediate",
+    title: "Refactor a 100-column 'wide events' table",
+    problem:
+      "Marketing dumped 100 columns of metadata onto an Event table. Sketch the normalized split.",
+    hints: [
+      "Identify clusters (campaign, device, user).",
+      "Extract dimensions; keep facts narrow.",
+      "Star-schema thinking applies even in OLTP.",
+    ],
+    solution:
+      "Extract Campaign(name, channel, created_at), Device(user_agent, os, browser), User as is. Event references campaign_id, device_id, user_id and stores narrow facts (timestamp, type, value). Reports join in O(1) per dimension.",
+    explanation:
+      "Wide tables look convenient but kill writes, blow up storage, and make reports brittle.",
+    productionImprovement:
+      "Where a denormalized 'event_with_dims' view helps reports, build it as a materialized view refreshed nightly.",
+  },
+  {
+    id: "ex-norm-7",
+    moduleSlug: "normalization",
+    difficulty: "Advanced",
+    title: "Rollup: monthly revenue per product",
+    problem:
+      "Reporting page needs monthly revenue per product, fast. Live aggregation is too slow. Design the rollup.",
+    hints: [
+      "Key by (product_id, month).",
+      "Upsert from OrderItem changes.",
+      "Index for the read patterns.",
+    ],
+    solution: `class ProductMonthlyRevenue(models.Model):
+    product = models.ForeignKey('Product', on_delete=models.CASCADE, related_name='monthly_revenue')
+    month   = models.DateField()
+    revenue = models.DecimalField(max_digits=16, decimal_places=2)
+    units_sold = models.PositiveIntegerField(default=0)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['product','month'], name='uniq_product_month')]
+        indexes = [models.Index(fields=['month','-revenue'])]`,
+    explanation:
+      "Upsert this table from OrderItem.create transactions (or via nightly ETL). Reads become instant.",
+    productionImprovement:
+      "Weekly recompute: SELECT product_id, date_trunc('month', placed_at), SUM(...) — reconcile drift.",
+  },
+  {
+    id: "ex-norm-8",
+    moduleSlug: "normalization",
+    difficulty: "Advanced",
+    title: "EAV vs columns vs JSON — pick the right shape",
+    problem:
+      "A Product has variable attributes (size, color, material). Compare three options.",
+    hints: [
+      "EAV (attribute_name, attribute_value).",
+      "Per-attribute columns.",
+      "JSONField.",
+    ],
+    solution:
+      "(a) Per-column wins for stable attributes the app queries. (b) JSONField wins for opaque, rarely-queried attributes. (c) EAV is almost always a trap — loses types, breaks query planners. Hybrid: stable hot attributes as columns, long-tail in JSONField.",
+    explanation:
+      "EAV is the classic 'flexible' design that bites teams 6 months in.",
+    productionImprovement:
+      "Periodically promote frequently-accessed JSON keys to real columns.",
+  },
+  {
+    id: "ex-norm-9",
+    moduleSlug: "normalization",
+    difficulty: "Advanced",
+    title: "Slowly-changing dimensions (SCD2) for Customer",
+    problem:
+      "Marketing wants 'customer attributes as they were at the time of each order' so segment changes don't rewrite history.",
+    hints: [
+      "Version rows with valid_from / valid_to.",
+      "Orders reference the version.",
+      "UNIQUE only the current version.",
+    ],
+    solution: `class CustomerVersion(models.Model):
+    customer    = models.ForeignKey('Customer', on_delete=models.CASCADE, related_name='versions')
+    segment     = models.CharField(max_length=40)
+    plan        = models.CharField(max_length=40)
+    valid_from  = models.DateTimeField()
+    valid_to    = models.DateTimeField(null=True, blank=True)
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['customer'], condition=models.Q(valid_to__isnull=True),
+                                    name='one_current_version_per_customer'),
+        ]
+        indexes = [models.Index(fields=['customer','-valid_from'])]
+
+class Order(models.Model):
+    customer = models.ForeignKey('Customer', on_delete=models.PROTECT)
+    customer_version_at_purchase = models.ForeignKey(CustomerVersion, on_delete=models.PROTECT)
+    placed_at = models.DateTimeField()`,
+    explanation:
+      "End the current version (set valid_to) and create a new one when attributes change. Orders point to the version they were placed under.",
+    productionImprovement:
+      "Make version-creation atomic with attribute changes via transaction.atomic(); never have two 'current' versions.",
+  },
+  {
+    id: "ex-norm-10",
+    moduleSlug: "normalization",
+    difficulty: "Advanced",
+    title: "Reconcile job for denormalized counter",
+    problem:
+      "post.comment_count is denormalized. Write the daily reconcile job that detects drift.",
+    hints: [
+      "SELECT post_id, COUNT(*) FROM comment GROUP BY post_id.",
+      "Compare to post.comment_count.",
+      "Update wrong rows; alert above threshold.",
+    ],
+    solution: `from django.db.models import Count
+def reconcile_comment_counts():
+    real = dict(Comment.objects.values('post_id').annotate(c=Count('id')).values_list('post_id','c'))
+    drift = []
+    for post in Post.objects.only('id','comment_count').iterator(chunk_size=5000):
+        actual = real.get(post.id, 0)
+        if post.comment_count != actual:
+            drift.append((post.id, post.comment_count, actual))
+            Post.objects.filter(pk=post.id).update(comment_count=actual)
+    if len(drift) > 1000:
+        alert('comment_count drift exceeds threshold', drift[:50])`,
+    explanation:
+      "Drift is expected; surprise drift is a bug. Reconcile + alert keeps you honest.",
+    productionImprovement:
+      "Persist diffs to a 'drift_audit' table for investigation; throttle to avoid replication lag.",
+  },
+
+  // ---- Constraints (extra) ----
+  {
+    id: "ex-con-6",
+    moduleSlug: "constraints",
+    difficulty: "Intermediate",
+    title: "'At least one of email/phone' invariant",
+    problem:
+      "On Contact: email OR phone must be filled. Encode at the DB level.",
+    hints: [
+      "CheckConstraint with OR.",
+      "F + Q operators.",
+      "Treat NULL and '' as 'absent'.",
+    ],
+    solution: `class Contact(models.Model):
+    email = models.EmailField(blank=True, default='')
+    phone = models.CharField(max_length=20, blank=True, default='')
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                check=~models.Q(email='') | ~models.Q(phone=''),
+                name='contact_email_or_phone',
+            ),
+        ]`,
+    explanation:
+      "Negate the empty cases and OR them. The DB rejects rows with neither value.",
+    productionImprovement:
+      "Document the 'blank means absent' convention so future devs don't accidentally add null=True.",
+  },
+  {
+    id: "ex-con-7",
+    moduleSlug: "constraints",
+    difficulty: "Advanced",
+    title: "Prevent overlapping date ranges per room (Postgres)",
+    problem:
+      "Room bookings must not overlap for the same room. Encode at the DB level.",
+    hints: [
+      "EXCLUDE constraint with GIST.",
+      "models.ExclusionConstraint.",
+      "DateTimeRangeField or tstzrange().",
+    ],
+    solution: `from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import DateTimeRangeField
+
+class Booking(models.Model):
+    room = models.ForeignKey('Room', on_delete=models.PROTECT)
+    period = DateTimeRangeField()
+    class Meta:
+        constraints = [
+            ExclusionConstraint(
+                name='no_room_overlap',
+                expressions=[('room', '='), ('period', '&&')],
+            ),
+        ]`,
+    explanation:
+      "GIST exclusion constraints reject overlapping ranges per resource.",
+    productionImprovement:
+      "Pair with CheckConstraint(lower(period) < upper(period)) to reject zero-length bookings.",
+  },
+  {
+    id: "ex-con-8",
+    moduleSlug: "constraints",
+    difficulty: "Advanced",
+    title: "'Sum of children ≤ parent quota' at the DB",
+    problem:
+      "Event has quota=100 attendees. Tickets count toward quota. Prevent overselling at the DB.",
+    hints: [
+      "Cross-row aggregate can't be a CHECK directly.",
+      "Counter column + CheckConstraint + conditional UPDATE.",
+    ],
+    solution: `class Event(models.Model):
+    quota = models.PositiveIntegerField()
+    sold_count = models.PositiveIntegerField(default=0)
+    class Meta:
+        constraints = [
+            models.CheckConstraint(check=models.Q(sold_count__lte=models.F('quota')), name='not_oversold'),
+        ]
+
+# Atomic decrement:
+affected = Event.objects.filter(pk=event_id, sold_count__lt=F('quota')).update(sold_count=F('sold_count') + 1)
+if affected == 0:
+    raise SoldOut()
+Ticket.objects.create(event_id=event_id, buyer=user)`,
+    explanation:
+      "Counter + conditional UPDATE is the standard pattern for cross-row invariants.",
+    productionImprovement:
+      "Reconcile sold_count to COUNT(tickets) nightly.",
+  },
+  {
+    id: "ex-con-9",
+    moduleSlug: "constraints",
+    difficulty: "Advanced",
+    title: "Add CheckConstraint to a 10M-row populated table",
+    problem:
+      "Add CheckConstraint(price >= 0) to Product (10M rows). Some existing rows might violate it.",
+    hints: [
+      "Find violators first.",
+      "Fix the data.",
+      "Use NOT VALID + VALIDATE for non-blocking.",
+    ],
+    solution:
+      "1) SELECT id, price FROM product WHERE price < 0. 2) Fix them (set to 0 or invalid status). 3) Add constraint as NOT VALID (no scan, enforced from now on). 4) Separate migration: VALIDATE CONSTRAINT (no lock, scans).",
+    explanation:
+      "NOT VALID + VALIDATE keeps locks short.",
+    productionImprovement:
+      "Log fixes via a data migration so you have an audit trail.",
+  },
+  {
+    id: "ex-con-10",
+    moduleSlug: "constraints",
+    difficulty: "Advanced",
+    title: "Use DEFERRABLE constraints for safe row swaps",
+    problem:
+      "Two Tasks must swap their UNIQUE 'position' value. The UPDATE breaks UNIQUE momentarily.",
+    hints: [
+      "Postgres DEFERRABLE constraint.",
+      "Or temp-negative-value trick.",
+    ],
+    solution:
+      "Option A (Postgres): declare UNIQUE as DEFERRABLE INITIALLY DEFERRED; within transaction.atomic() perform both UPDATEs; constraint check happens at COMMIT. Option B (portable): UPDATE row1 to -1, UPDATE row2 to its target, UPDATE row1 to its target.",
+    explanation:
+      "Deferrable constraints are an underused Postgres superpower for multi-row swaps.",
+    productionImprovement:
+      "Document which constraints are deferrable; mismatched expectations cause subtle bugs.",
+  },
+
+  // ---- Indexing (extra) ----
+  {
+    id: "ex-idx-6",
+    moduleSlug: "indexing",
+    difficulty: "Intermediate",
+    title: "Read EXPLAIN ANALYZE and find the slow part",
+    problem:
+      "EXPLAIN ANALYZE shows 'Seq Scan on order (cost=0..150000 rows=5000000)' on a query filtered by customer_id. What's wrong, how do you fix it?",
+    hints: [
+      "Seq Scan = full table scan.",
+      "Predicate may have no matching index.",
+      "Or stats are stale (need ANALYZE).",
+    ],
+    solution:
+      "Add Index(['customer','-placed_at']) if you also sort by placed_at. If an index exists but isn't used: (a) check LOWER()/casts that break index use; (b) run ANALYZE to refresh stats; (c) check type mismatches.",
+    explanation:
+      "Seq Scan is fine on small tables; deadly on big ones. Investigate why the planner picked it.",
+    productionImprovement:
+      "Make ANALYZE part of your migration runbook; stale stats cause surprising Seq Scans after big data loads.",
+  },
+  {
+    id: "ex-idx-7",
+    moduleSlug: "indexing",
+    difficulty: "Advanced",
+    title: "Covering (INCLUDE) index for a hot summary endpoint",
+    problem:
+      "GET /orders?customer=X returns id, total, placed_at — hottest read endpoint. Reduce table fetches.",
+    hints: [
+      "Postgres INCLUDE adds non-key cols to leaf nodes.",
+      "Enables 'index-only scan'.",
+      "Bigger index size = tradeoff.",
+    ],
+    solution: `models.Index(
+    fields=['customer','-placed_at'],
+    include=['total'],
+    name='order_customer_time_covering',
+)`,
+    explanation:
+      "Index-only scans skip the heap entirely if every selected column is in the index.",
+    productionImprovement:
+      "Measure size growth; drop if write amplification outweighs read gain.",
+  },
+  {
+    id: "ex-idx-8",
+    moduleSlug: "indexing",
+    difficulty: "Advanced",
+    title: "Pick between two competing composite indexes",
+    problem:
+      "Two hot queries: Q1 WHERE customer=X ORDER BY placed_at DESC; Q2 WHERE status='paid' ORDER BY placed_at DESC. Two indexes or one?",
+    hints: [
+      "Indexes aren't free.",
+      "Look at frequency.",
+      "Partial indexes can combine signals.",
+    ],
+    solution:
+      "Two indexes if both queries are hot and slice disjoint data. If status='paid' is rare, a partial index on (placed_at DESC) WHERE status='paid' is small and cheap. If customer queries dominate, only (customer, -placed_at) — let the rarer query Seq Scan.",
+    explanation:
+      "Indexing is a portfolio decision; each costs writes, memory, and backups.",
+    productionImprovement:
+      "Inspect pg_stat_user_indexes monthly; drop indexes with zero scans over 30 days.",
+  },
+  {
+    id: "ex-idx-9",
+    moduleSlug: "indexing",
+    difficulty: "Advanced",
+    title: "Trigram / GIN index for partial-string search",
+    problem:
+      "Users search Products by 'LIKE %widget%'. B-tree doesn't help. Solve.",
+    hints: [
+      "pg_trgm extension.",
+      "GIN index with gin_trgm_ops.",
+      "Or full-text search.",
+    ],
+    solution: `-- In a migration:
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX product_name_trgm ON product USING gin (name gin_trgm_ops);
+-- Now: Product.objects.filter(name__icontains='widget') uses GIN.`,
+    explanation:
+      "GIN + pg_trgm turns substring search from O(N) to near O(log N).",
+    productionImprovement:
+      "Require >=3 chars in user input to avoid scanning the GIN for tiny queries.",
+  },
+  {
+    id: "ex-idx-10",
+    moduleSlug: "indexing",
+    difficulty: "Advanced",
+    title: "BRIN index for an append-only time-series table",
+    problem:
+      "Events table is append-only and time-ordered. B-tree on occurred_at is large. Optimize storage.",
+    hints: [
+      "BRIN = block range index.",
+      "Much smaller than B-tree.",
+      "Best when data is naturally sorted on insert.",
+    ],
+    solution: `CREATE INDEX events_occurred_at_brin ON events USING brin (occurred_at);`,
+    explanation:
+      "BRIN stores one range per block group — tiny on disk, ideal when column correlates with insert order.",
+    productionImprovement:
+      "EXPLAIN ANALYZE before/after; swap back to B-tree if the planner ignores BRIN for your queries.",
+  },
+
+  // ---- Query Performance (extra) ----
+  {
+    id: "ex-qp-6",
+    moduleSlug: "query-performance",
+    difficulty: "Intermediate",
+    title: ".count() vs .exists()",
+    problem:
+      "Code: `if qs.count() > 0:`. Make it cheap.",
+    hints: [
+      ".exists() short-circuits at the first match.",
+      ".count() scans all matching rows.",
+    ],
+    solution: `if qs.exists():  # SELECT 1 ... LIMIT 1`,
+    explanation:
+      "Counting is wasteful when you only need 'is there anything'.",
+    productionImprovement:
+      "Lint pattern: 'if X.count() > 0' → '.exists()' candidate.",
+  },
+  {
+    id: "ex-qp-7",
+    moduleSlug: "query-performance",
+    difficulty: "Advanced",
+    title: "Bulk update 5M rows without locking the table",
+    problem:
+      "Set archived_at=NOW() on 5M old orders. A single UPDATE locks the table for the whole duration.",
+    hints: [
+      "Batch by PK ranges.",
+      "Commit between batches.",
+      "Throttle to keep replication healthy.",
+    ],
+    solution: `batch_size = 10_000
+last_id = 0
+while True:
+    with transaction.atomic():
+        ids = list(Order.objects.filter(id__gt=last_id, status='old')
+                          .order_by('id').values_list('id', flat=True)[:batch_size])
+        if not ids: break
+        Order.objects.filter(id__in=ids).update(archived_at=Now())
+        last_id = ids[-1]
+    time.sleep(0.05)`,
+    explanation:
+      "Smaller transactions, shorter locks. PK-range batching avoids OFFSET cost.",
+    productionImprovement:
+      "Persist last_id to a state row so the script is resumable across restarts.",
+  },
+  {
+    id: "ex-qp-8",
+    moduleSlug: "query-performance",
+    difficulty: "Advanced",
+    title: "Window function — top-N per group",
+    problem:
+      "For each Customer, find their top-3 highest orders.",
+    hints: [
+      "ROW_NUMBER() OVER PARTITION BY.",
+      "LATERAL JOIN alternative.",
+      "Avoid loading into Python.",
+    ],
+    solution: `from django.db.models import Window, F
+from django.db.models.functions import RowNumber
+
+qs = Order.objects.annotate(
+    rank=Window(
+        expression=RowNumber(),
+        partition_by=[F('customer_id')],
+        order_by=F('total').desc(),
+    )
+).filter(rank__lte=3)`,
+    explanation:
+      "Window functions compute ranks across rows in a single SQL statement.",
+    productionImprovement:
+      "On very large tables, a LATERAL JOIN with LIMIT 3 per customer can outperform a window over the full set.",
+  },
+  {
+    id: "ex-qp-9",
+    moduleSlug: "query-performance",
+    difficulty: "Advanced",
+    title: "Profile a slow endpoint in production",
+    problem:
+      "An endpoint times out occasionally. You can't run debug-toolbar in prod. Find the slow query.",
+    hints: [
+      "pg_stat_statements.",
+      "APM (Datadog/Sentry).",
+      "Log queries above a threshold.",
+    ],
+    solution:
+      "Enable pg_stat_statements; query top-N by mean_exec_time. Enable Django LOGGING for 'django.db.backends' (slow-query logger). APM gives per-request waterfalls. Cross-reference repeated offenders.",
+    explanation:
+      "Pin down the slow query; only then propose an index or refactor.",
+    productionImprovement:
+      "CI rule: PRs adding new queries to hot endpoints must include EXPLAIN output in the description.",
+  },
+  {
+    id: "ex-qp-10",
+    moduleSlug: "query-performance",
+    difficulty: "Advanced",
+    title: "Multi-column cursor pagination",
+    problem:
+      "Sort posts by (priority DESC, created_at DESC, id DESC). Build cursor pagination.",
+    hints: [
+      "Compare tuples lexicographically.",
+      "Composite index matches sort order.",
+      "Sign cursor token to prevent tampering.",
+    ],
+    solution: `qs = Post.objects.order_by('-priority','-created_at','-id')
+if cursor:
+    p, t, i = cursor['p'], cursor['t'], cursor['i']
+    qs = qs.filter(
+        Q(priority__lt=p) |
+        Q(priority=p, created_at__lt=t) |
+        Q(priority=p, created_at=t, id__lt=i)
+    )
+page = list(qs[:50])
+
+# Index:
+models.Index(fields=['-priority','-created_at','-id'], name='post_pri_time_id_idx')`,
+    explanation:
+      "Tuple comparison generalizes to N columns. Index in the same direction so the planner walks leaf nodes.",
+    productionImprovement:
+      "Sign the cursor token (HMAC) so clients can't forge boundary positions.",
+  },
+
+  // ---- Transactions (extra) ----
+  {
+    id: "ex-tx-6",
+    moduleSlug: "transactions",
+    difficulty: "Intermediate",
+    title: "Savepoints inside atomic()",
+    problem:
+      "Inside a transaction you want to try an INSERT that might fail (UNIQUE conflict) and continue if it does.",
+    hints: [
+      "Nested transaction.atomic() = savepoint.",
+      "Catch IntegrityError around the inner block.",
+    ],
+    solution: `with transaction.atomic():  # outer
+    try:
+        with transaction.atomic():  # savepoint
+            Tag.objects.create(name=name)
+    except IntegrityError:
+        pass  # tag already exists; outer continues`,
+    explanation:
+      "Nested atomic blocks become savepoints — inner failures roll back only the savepoint.",
+    productionImprovement:
+      "Prefer get_or_create() where possible; savepoints add overhead.",
+  },
+  {
+    id: "ex-tx-7",
+    moduleSlug: "transactions",
+    difficulty: "Advanced",
+    title: "Detect and recover from a deadlock",
+    problem:
+      "Two transfers run concurrently and deadlock. How does your code recover?",
+    hints: [
+      "Postgres aborts one transaction.",
+      "Retry with backoff.",
+      "Lock rows in a deterministic order.",
+    ],
+    solution: `from django.db import OperationalError
+import time, random
+
+def transfer_with_retry(from_id, to_id, amount, attempts=3):
+    a, b = sorted([from_id, to_id])  # deterministic order
+    for n in range(attempts):
+        try:
+            with transaction.atomic():
+                Account.objects.select_for_update().filter(pk__in=[a,b])
+                # ... do transfer ...
+            return
+        except OperationalError:
+            time.sleep((2 ** n) * 0.1 + random.random() * 0.1)
+    raise`,
+    explanation:
+      "Lock-order discipline + retry-with-backoff is the standard pattern.",
+    productionImprovement:
+      "Log every retry with row ids; recurring deadlocks point to a deeper concurrency issue.",
+  },
+  {
+    id: "ex-tx-8",
+    moduleSlug: "transactions",
+    difficulty: "Advanced",
+    title: "Outbox pattern — guarantee 'create row + publish event' atomicity",
+    problem:
+      "Creating an Order should publish an event. If the broker is down, the event is lost. Fix it.",
+    hints: [
+      "Store the event in a DB outbox table inside the SAME transaction.",
+      "Worker drains the outbox and publishes.",
+      "Mark published only after broker ack.",
+    ],
+    solution: `class Outbox(models.Model):
+    topic = models.CharField(max_length=80)
+    payload = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+
+with transaction.atomic():
+    order = Order.objects.create(...)
+    Outbox.objects.create(topic='order.created', payload={'order_id': order.id})
+
+def drain_outbox():
+    for row in Outbox.objects.filter(published_at__isnull=True).order_by('id')[:100]:
+        broker.publish(row.topic, row.payload)
+        Outbox.objects.filter(pk=row.pk).update(published_at=timezone.now())`,
+    explanation:
+      "If the broker is down, the worker retries forever; the user-visible write succeeds. No event lost.",
+    productionImprovement:
+      "Add last_error + retry_count + dead-letter for poison messages.",
+  },
+  {
+    id: "ex-tx-9",
+    moduleSlug: "transactions",
+    difficulty: "Advanced",
+    title: "Isolation level for a money transfer",
+    problem:
+      "Postgres defaults to READ COMMITTED. Is that enough for transfers? Argue for/against SERIALIZABLE.",
+    hints: [
+      "READ COMMITTED + atomic UPDATE is usually enough.",
+      "SERIALIZABLE catches phantom reads but retries.",
+      "Cost: serialization_failure (40001).",
+    ],
+    solution:
+      "READ COMMITTED + atomic conditional UPDATE (WHERE balance >= amount) is sufficient and avoids SERIALIZABLE retry storms. SERIALIZABLE matters when transactions read multiple rows AND write based on aggregates (e.g., 'no more than 10 transfers/day').",
+    explanation:
+      "Match isolation to the invariants you must defend, not to maximum strictness by default.",
+    productionImprovement:
+      "Wrap SERIALIZABLE transactions in a retry-with-backoff helper.",
+  },
+  {
+    id: "ex-tx-10",
+    moduleSlug: "transactions",
+    difficulty: "Advanced",
+    title: "ATOMIC_REQUESTS vs explicit atomic()",
+    problem:
+      "settings.DATABASES['default']['ATOMIC_REQUESTS'] = True wraps every request in a transaction. Defend or push back.",
+    hints: [
+      "Implicit safety vs explicit control.",
+      "Long open transactions hurt vacuum and locks.",
+    ],
+    solution:
+      "ATOMIC_REQUESTS is fine for small/medium apps wanting safety by default. For larger apps prefer explicit transaction.atomic() at the service layer. Long-running read-only endpoints shouldn't be in a transaction at all.",
+    explanation:
+      "Implicit transactions are great until your endpoint does 30 seconds of work — then locks stay held too long.",
+    productionImprovement:
+      "If you use ATOMIC_REQUESTS, set statement_timeout to bound transaction lifetime.",
+  },
+
+  // ---- Production Design (extra) ----
+  {
+    id: "ex-prod-6",
+    moduleSlug: "production-design",
+    difficulty: "Advanced",
+    title: "Partition the AuditLog table by month",
+    problem:
+      "AuditLog grows 200M rows/year. Partition by month for fast 'recent N events' and easy archival.",
+    hints: [
+      "Postgres PARTITION BY RANGE (occurred_at).",
+      "Pre-create future partitions.",
+      "Detach old partitions for archival.",
+    ],
+    solution: `-- SQL migration:
+CREATE TABLE audit_log (
+  id BIGSERIAL,
+  tenant_id BIGINT NOT NULL,
+  occurred_at TIMESTAMPTZ NOT NULL,
+  ...
+) PARTITION BY RANGE (occurred_at);
+CREATE TABLE audit_log_2026_05 PARTITION OF audit_log
+  FOR VALUES FROM ('2026-05-01') TO ('2026-06-01');
+CREATE TABLE audit_log_default PARTITION OF audit_log DEFAULT;`,
+    explanation:
+      "Queries routed to the right partition; detach + archive in O(1).",
+    productionImprovement:
+      "Automate partition creation/dropping via pg_partman or a cron command. Alert if default partition grows.",
+  },
+  {
+    id: "ex-prod-7",
+    moduleSlug: "production-design",
+    difficulty: "Advanced",
+    title: "Soft-delete-aware UNIQUE constraint",
+    problem:
+      "Project(team, slug) UNIQUE conflicts when soft-deleted projects exist with reused slugs.",
+    hints: [
+      "Partial UNIQUE excluding deleted rows.",
+      "deleted_at IS NULL in the condition.",
+    ],
+    solution: `class Meta:
+    constraints = [
+        models.UniqueConstraint(
+            fields=['team','slug'],
+            condition=models.Q(deleted_at__isnull=True),
+            name='uniq_active_project_slug',
+        ),
+    ]`,
+    explanation:
+      "Active rows are unique; historical rows can keep their old slug.",
+    productionImprovement:
+      "Audit historical slug collisions before the migration.",
+  },
+  {
+    id: "ex-prod-8",
+    moduleSlug: "production-design",
+    difficulty: "Advanced",
+    title: "Feature flags with tenant + user overrides",
+    problem:
+      "Globally 'new_ui' is OFF. Some tenants opt in. Some users in those tenants opt back out. Design.",
+    hints: [
+      "Three layers: global, tenant, user.",
+      "Resolve precedence in code.",
+      "Cache reads.",
+    ],
+    solution: `class Feature(models.Model):
+    key = models.CharField(max_length=40, unique=True)
+    default_enabled = models.BooleanField(default=False)
+
+class FeatureTenantOverride(models.Model):
+    feature = models.ForeignKey(Feature, on_delete=models.CASCADE)
+    tenant  = models.ForeignKey('Tenant', on_delete=models.CASCADE)
+    enabled = models.BooleanField()
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['feature','tenant'], name='uniq_feature_tenant')]
+
+class FeatureUserOverride(models.Model):
+    feature = models.ForeignKey(Feature, on_delete=models.CASCADE)
+    user    = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    enabled = models.BooleanField()
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['feature','user'], name='uniq_feature_user')]`,
+    explanation:
+      "Three tables, three layers. Resolve at request time: user > tenant > global.",
+    productionImprovement:
+      "Cache the resolved value per (user, feature) for 60s.",
+  },
+  {
+    id: "ex-prod-9",
+    moduleSlug: "production-design",
+    difficulty: "Advanced",
+    title: "Tenant-aware manager that fails closed",
+    problem:
+      "Write a manager that requires a tenant be set and raises otherwise.",
+    hints: [
+      "ContextVar for current tenant.",
+      "Override get_queryset.",
+      "Opt-out for admin/reporting.",
+    ],
+    solution: `from contextvars import ContextVar
+CURRENT_TENANT = ContextVar('current_tenant', default=None)
+
+class TenantAwareManager(models.Manager):
+    def get_queryset(self):
+        t = CURRENT_TENANT.get()
+        if t is None:
+            raise RuntimeError('TenantAwareManager used without a tenant set')
+        return super().get_queryset().filter(tenant=t)
+
+class TenantOwnedModel(models.Model):
+    tenant = models.ForeignKey('Tenant', on_delete=models.CASCADE, related_name='+')
+    objects = TenantAwareManager()
+    all_objects = models.Manager()
+    class Meta:
+        abstract = True
+        indexes = [models.Index(fields=['tenant'])]`,
+    explanation:
+      "Default access path requires tenant scope; cross-tenant queries must use all_objects explicitly.",
+    productionImprovement:
+      "Middleware sets CURRENT_TENANT from request; tests verify cross-tenant queries fail.",
+  },
+  {
+    id: "ex-prod-10",
+    moduleSlug: "production-design",
+    difficulty: "Advanced",
+    title: "Zero-downtime: move a column to a new table",
+    problem:
+      "User.bio (huge, rarely accessed) → move to Profile.",
+    hints: [
+      "Dual-write, backfill, switch reads, drop original.",
+    ],
+    solution:
+      "1) Create Profile with OneToOneField(User) + bio. 2) On signup/update, write to BOTH. 3) Backfill existing rows in batches. 4) Switch reads to Profile. 5) Drop User.bio after soak period.",
+    explanation:
+      "Expand-and-contract is the universal pattern for moving columns across tables.",
+    productionImprovement:
+      "Add metrics for 'reads still hitting User.bio' before drop.",
+  },
+
+  // ---- Advanced Topics (extra) ----
+  {
+    id: "ex-adv-6",
+    moduleSlug: "advanced-topics",
+    difficulty: "Advanced",
+    title: "Event-sourced audit feed",
+    problem:
+      "Replace the current AuditLog with an event-sourced model. Each domain event stored; current state derived.",
+    hints: [
+      "Immutable append-only events.",
+      "Per-aggregate sequence for ordering.",
+      "Materialized projections for current state.",
+    ],
+    solution: `class DomainEvent(models.Model):
+    tenant         = models.ForeignKey('Tenant', on_delete=models.CASCADE)
+    aggregate_id   = models.BigIntegerField()
+    aggregate_type = models.CharField(max_length=80)
+    event_type     = models.CharField(max_length=80)
+    sequence       = models.BigIntegerField()
+    payload        = models.JSONField()
+    occurred_at    = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['aggregate_type','aggregate_id','sequence'], name='uniq_event_seq'),
+        ]
+        indexes = [models.Index(fields=['aggregate_type','aggregate_id','sequence'])]`,
+    explanation:
+      "Per-aggregate sequence makes ordering deterministic and replays possible.",
+    productionImprovement:
+      "Snapshot aggregates periodically to avoid replaying from event 0.",
+  },
+  {
+    id: "ex-adv-7",
+    moduleSlug: "advanced-topics",
+    difficulty: "Advanced",
+    title: "Durable job queue inside Postgres",
+    problem:
+      "Build a minimal crash-safe job queue using only Postgres (no external broker).",
+    hints: [
+      "FOR UPDATE SKIP LOCKED.",
+      "Track attempts + last_error.",
+      "Retry with exponential backoff via run_at.",
+    ],
+    solution: `class Job(models.Model):
+    class Status(models.TextChoices):
+        QUEUED='queued','Queued'; RUNNING='running','Running'
+        SUCCESS='success','Success'; FAILED='failed','Failed'
+    kind     = models.CharField(max_length=80, db_index=True)
+    payload  = models.JSONField()
+    status   = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True)
+    run_at   = models.DateTimeField(db_index=True)
+    locked_by = models.CharField(max_length=80, blank=True)
+    class Meta:
+        indexes = [models.Index(fields=['status','run_at'])]
+
+# Worker dequeue:
+# SELECT ... FROM job WHERE status='queued' AND run_at <= NOW()
+# ORDER BY run_at FOR UPDATE SKIP LOCKED LIMIT 1`,
+    explanation:
+      "FOR UPDATE SKIP LOCKED gives safe multi-worker dequeue without a separate broker.",
+    productionImprovement:
+      "Auto-release jobs whose locked_by hasn't heartbeated in N seconds.",
+  },
+  {
+    id: "ex-adv-8",
+    moduleSlug: "advanced-topics",
+    difficulty: "Advanced",
+    title: "Postgres RLS for per-tenant defense in depth",
+    problem:
+      "Add a DB-level layer so even a buggy query without WHERE tenant_id can't return other tenants' data.",
+    hints: [
+      "Postgres RLS policies.",
+      "SET LOCAL per request.",
+      "Policy compares to row's tenant_id.",
+    ],
+    solution: `ALTER TABLE project ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON project
+  USING (tenant_id = current_setting('app.current_tenant')::bigint);
+
+# Middleware:
+with connection.cursor() as c:
+    c.execute("SELECT set_config('app.current_tenant', %s, true)", [str(request.tenant_id)])`,
+    explanation:
+      "The DB itself filters rows. App-layer bugs cannot leak cross-tenant.",
+    productionImprovement:
+      "CI test: run a query without setting current_tenant; expect zero rows.",
+  },
+  {
+    id: "ex-adv-9",
+    moduleSlug: "advanced-topics",
+    difficulty: "Advanced",
+    title: "Running balance on BankAccount via materialized column",
+    problem:
+      "Dashboards need 'balance as of any date'. Live recomputation is too slow.",
+    hints: [
+      "Materialize running_balance on each transaction row.",
+      "Set at write time.",
+      "Recompute forward if rows inserted out of chronological order.",
+    ],
+    solution:
+      "Maintain `running_balance` on Transaction, computed at insert: running_balance = prev_running_balance ± amount. For 'balance as of D': SELECT running_balance FROM transaction WHERE account=A AND occurred_at <= D ORDER BY occurred_at DESC LIMIT 1.",
+    explanation:
+      "Materialize at write time; reads become O(1) per query.",
+    productionImprovement:
+      "Out-of-order inserts trigger recompute forward of the inserted row inside the same transaction.",
+  },
+  {
+    id: "ex-adv-10",
+    moduleSlug: "advanced-topics",
+    difficulty: "Advanced",
+    title: "Saga: reserve seats → charge → issue tickets",
+    problem:
+      "A booking flow has 3 steps across DB + Stripe. Each can fail. Design compensations.",
+    hints: [
+      "Saga = local transactions with compensations on failure.",
+      "Step 1: reserve. Step 2: charge. Step 3: issue.",
+      "Compensation: release seats, refund.",
+    ],
+    solution: `def book_seats(user, event_id, seat_ids):
+    # Step 1
+    with transaction.atomic():
+        affected = Seat.objects.filter(pk__in=seat_ids, status='available').update(status='reserved', reserved_by=user)
+        if affected != len(seat_ids):
+            raise SeatsTaken()
+        reservation = Reservation.objects.create(user=user, event_id=event_id)
+        reservation.seats.add(*seat_ids)
+    # Step 2 (outside DB transaction)
+    try:
+        payment = stripe.charge(user, amount, idempotency_key=str(reservation.id))
+    except StripeError:
+        Seat.objects.filter(pk__in=seat_ids).update(status='available', reserved_by=None)
+        raise
+    # Step 3
+    with transaction.atomic():
+        for s in seat_ids:
+            Ticket.objects.create(reservation=reservation, seat_id=s)
+        Reservation.objects.filter(pk=reservation.id).update(status='confirmed', payment_id=payment.id)`,
+    explanation:
+      "Local transactions for each step with compensations on failure.",
+    productionImprovement:
+      "Persist saga state so a crash mid-saga can be resumed by a worker.",
+  },
 ];
 
 export const exercisesByModule = exercises.reduce((acc, ex) => {

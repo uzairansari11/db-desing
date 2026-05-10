@@ -11,6 +11,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Rocket,
+  Compass,
 } from "lucide-react";
 import { Card, CardBody } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -96,7 +97,7 @@ export default function DashboardPage() {
       </motion.div>
 
       <section className="mt-10">
-        <h2 className="text-base font-semibold mb-4">What you'll learn</h2>
+        <h2 className="text-base font-semibold mb-4">What you&apos;ll learn</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {PILLARS.map((p, i) => (
             <motion.div
@@ -136,7 +137,7 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      <section className="mt-12 grid md:grid-cols-3 gap-4">
+      <section className="mt-12 grid md:grid-cols-2 lg:grid-cols-4 gap-4">
         <FeatureLink
           href="/labs/relationships"
           icon={GitBranch}
@@ -148,6 +149,12 @@ export default function DashboardPage() {
           icon={Zap}
           title="Indexing Lab"
           body="Pick a query pattern; see the right composite/partial index."
+        />
+        <FeatureLink
+          href="/deep-dives"
+          icon={Compass}
+          title="Deep Dives"
+          body="Senior-engineer essays: FK lifecycle, isolation, index internals, migrations."
         />
         <FeatureLink
           href="/checklist"

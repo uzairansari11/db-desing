@@ -15,15 +15,15 @@ import { quizFor } from "@/data/quizzes";
 
 export default function ModuleDetailPage() {
   const { slug } = useParams();
-  const module = getModuleBySlug(slug);
-  if (!module) {
+  const mod = getModuleBySlug(slug);
+  if (!mod) {
     return <div className="text-sm text-muted">Module not found.</div>;
   }
   const exercises = exercisesByModule[slug] || [];
   const quiz = quizFor(slug);
 
-  const prev = modules[module.order - 2];
-  const next = modules[module.order];
+  const prev = modules[mod.order - 2];
+  const next = modules[mod.order];
 
   return (
     <div>
@@ -34,21 +34,21 @@ export default function ModuleDetailPage() {
         <ArrowLeft size={12} /> All modules
       </Link>
       <PageHeader
-        eyebrow={`Module ${module.order} · ${module.estimatedTime}`}
-        title={module.title}
-        description={module.summary}
-        actions={<DifficultyBadge level={module.difficulty} />}
+        eyebrow={`Module ${mod.order} · ${mod.estimatedTime}`}
+        title={mod.title}
+        description={mod.summary}
+        actions={<DifficultyBadge level={mod.difficulty} />}
       />
 
       <div className="grid lg:grid-cols-[1fr_280px] gap-8">
         <div className="space-y-6">
-          {module.lessons.map((l, i) => (
-            <LessonSection key={l.id} moduleSlug={module.slug} lesson={l} index={i} />
+          {mod.lessons.map((l, i) => (
+            <LessonSection key={l.id} moduleSlug={mod.slug} lesson={l} index={i} />
           ))}
 
           <section>
             <h3 className="text-base font-semibold mb-3">Bad design vs good design</h3>
-            <BadGoodCompare items={module.badVsGood} />
+            <BadGoodCompare items={mod.badVsGood} />
           </section>
 
           <section>
@@ -56,7 +56,7 @@ export default function ModuleDetailPage() {
             <Card>
               <CardBody>
                 <ul className="list-disc pl-5 text-sm space-y-2 text-gray-800 dark:text-gray-200">
-                  {module.realWorldExamples.map((r) => (
+                  {mod.realWorldExamples.map((r) => (
                     <li key={r}>{r}</li>
                   ))}
                 </ul>
@@ -74,7 +74,7 @@ export default function ModuleDetailPage() {
                 <p className="text-xs text-muted mt-1">
                   Each comes with hints, a model answer, and a production improvement note.
                 </p>
-                <Link href={`/exercises#module-${module.slug}`}>
+                <Link href={`/exercises#module-${mod.slug}`}>
                   <Button variant="outline" size="sm" className="mt-3">
                     Open exercises <ArrowRight size={12} />
                   </Button>
@@ -90,7 +90,7 @@ export default function ModuleDetailPage() {
                 <p className="text-xs text-muted mt-1">
                   Multiple choice with explanations. Your last score is saved locally.
                 </p>
-                <Link href={`/quizzes/${module.slug}`}>
+                <Link href={`/quizzes/${mod.slug}`}>
                   <Button size="sm" className="mt-3">
                     Take quiz <ArrowRight size={12} />
                   </Button>
@@ -126,7 +126,7 @@ export default function ModuleDetailPage() {
             <CardBody>
               <div className="text-xs uppercase tracking-wider text-muted">In this module</div>
               <ol className="mt-3 space-y-1 text-sm">
-                {module.lessons.map((l, i) => (
+                {mod.lessons.map((l, i) => (
                   <li key={l.id}>
                     <a
                       href={`#${l.id}`}
@@ -139,14 +139,14 @@ export default function ModuleDetailPage() {
                 ))}
               </ol>
               <div className="mt-4 flex flex-wrap gap-1.5">
-                {module.topics.map((t) => (
+                {mod.topics.map((t) => (
                   <Badge key={t} tone="default">
                     {t}
                   </Badge>
                 ))}
               </div>
               <div className="mt-4 text-xs text-muted inline-flex items-center gap-1">
-                <Clock size={12} /> {module.estimatedTime}
+                <Clock size={12} /> {mod.estimatedTime}
               </div>
             </CardBody>
           </Card>

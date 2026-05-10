@@ -16,6 +16,7 @@ import {
   ClipboardCheck,
   CheckSquare,
   Rocket,
+  Compass,
   ChevronDown,
   X,
 } from "lucide-react";
@@ -49,6 +50,7 @@ const NAV = [
   { label: "Constraint Lab", href: "/labs/constraints", icon: Boxes },
   { label: "Normalization Lab", href: "/labs/normalization", icon: Lightbulb },
   { label: "Case Studies", href: "/case-studies", icon: Briefcase },
+  { label: "Deep Dives", href: "/deep-dives", icon: Compass },
   { label: "Exercises", href: "/exercises", icon: FlaskConical },
   { label: "Quizzes", href: "/quizzes", icon: ClipboardCheck },
   { label: "Production Checklist", href: "/checklist", icon: CheckSquare },

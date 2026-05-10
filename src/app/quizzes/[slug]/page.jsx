@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 
 export default function QuizDetailPage() {
   const { slug } = useParams();
-  const module = getModuleBySlug(slug);
+  const mod = getModuleBySlug(slug);
   const questions = quizFor(slug);
   const [answers, setAnswers] = useState({});
   const [submitted, setSubmitted] = useState(false);
@@ -40,7 +40,7 @@ export default function QuizDetailPage() {
     setSubmitted(false);
   };
 
-  if (!module) return <div className="text-sm text-muted">Module not found.</div>;
+  if (!mod) return <div className="text-sm text-muted">Module not found.</div>;
 
   return (
     <div>
@@ -51,8 +51,8 @@ export default function QuizDetailPage() {
         <ArrowLeft size={12} /> All quizzes
       </Link>
       <PageHeader
-        eyebrow={`Module ${module.order} quiz`}
-        title={module.title}
+        eyebrow={`Module ${mod.order} quiz`}
+        title={mod.title}
         description={`${questions.length} multiple-choice questions. Try without peeking — explanations appear after submission.`}
         actions={
           submitted ? (

@@ -5,8 +5,9 @@ An interactive Next.js learning platform to master database design for Django �
 ## Highlights
 
 - **12 deep modules** — foundations, ER modeling, fields, relationships, on_delete, normalization, constraints, indexing, query performance, transactions, production design, advanced topics
-- **50+ exercises** with progressive hints, model answers, and production improvements
-- **60+ quiz questions** with explanations and locally-persisted scores
+- **120 exercises** with progressive hints, model answers, and production improvements
+- **108 quiz questions** with explanations and locally-persisted scores
+- **8 senior-level Deep Dive essays** — FK lifecycle, transaction isolation, B-tree internals, multi-tenant strategies, idempotency design, online migrations, advanced N+1, schema versioning
 - **5 worked case studies** — blog, e-commerce, task SaaS, finance/cashflow, multi-tenant CRM
 - **5 final projects + 1 master capstone** (production-grade SaaS finance platform)
 - **Interactive labs** — Relationship Visualizer, Indexing Lab, Constraint Lab, Normalization Lab
@@ -44,6 +45,7 @@ src/
     roadmap/           Learning roadmap
     modules/           Module list + dynamic [slug]
     case-studies/      Case study index + detail
+    deep-dives/        Senior-engineer essays (FK lifecycle, isolation, indexes...)
     exercises/         Exercises (filterable)
     quizzes/           Quiz index + per-module quiz
     projects/          Final projects + master capstone
@@ -63,8 +65,9 @@ src/
 
   data/                Static content (no backend needed)
     modules.js         12 modules with full lessons
-    exercises.js       50+ exercises
-    quizzes.js         Quiz banks per module
+    exercises.js       120 exercises
+    quizzes.js         108 quiz questions
+    deepDives.js       8 senior-engineer essays
     caseStudies.js     5 worked case studies
     projects.js        Final projects + master capstone
     djangoExamples.js  Copy-friendly model snippets
